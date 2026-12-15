@@ -14,7 +14,11 @@ app.use(cors({
 }));
 
 app.use(express.json({ limit: "20kb" }));
-
+app.use((req, res, next) => {
+    console.log("REQUEST:", req.method, req.url);
+    console.log("ORIGIN:", req.headers.origin);
+    next();
+});
 const PORT = process.env.PORT || 3000;
 const MINIMUM_QUANTITY = 10;
 
