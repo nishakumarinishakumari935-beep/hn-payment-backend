@@ -8,7 +8,6 @@ const crypto = require("crypto");
 const app = express();
 
 const PORT = process.env.PORT || 3000;
-
 const MINIMUM_QUANTITY = 10;
 
 // ----------------------------------
@@ -25,9 +24,9 @@ const allowedOrigins = process.env.FRONTEND_URL
     ];
 
 app.use(cors({
+
     origin: function(origin, callback) {
 
-        // Allow requests without browser origin
         if (!origin) {
             return callback(null, true);
         }
@@ -38,7 +37,8 @@ app.use(cors({
 
         console.log("CORS blocked origin:", origin);
 
-        return callback(null, false);
+        return callback(new Error("Origin not allowed"));
+
     },
 
     methods: ["GET", "POST", "OPTIONS"],
@@ -46,6 +46,7 @@ app.use(cors({
     allowedHeaders: ["Content-Type"],
 
     optionsSuccessStatus: 204
+
 }));
 
 app.use(express.json({ limit: "20kb" }));
@@ -60,6 +61,7 @@ app.use((req, res, next) => {
     console.log("ORIGIN:", req.headers.origin);
 
     next();
+
 });
 
 // ----------------------------------
@@ -74,13 +76,16 @@ if (
 ) {
 
     razorpay = new Razorpay({
+
         key_id: process.env.RAZORPAY_KEY_ID,
+
         key_secret: process.env.RAZORPAY_KEY_SECRET
+
     });
 
 } else {
 
-    console.log("WARNING: Razorpay keys are not configured.");
+    console.log("WARNING: Razorpay keys not configured.");
 
 }
 
@@ -90,12 +95,18 @@ if (
 
 app.get("/", (req, res) => {
 
-    res.send("HN ENTERPRISES Payment Backend is Running!");
+    res.json({
+
+        success: true,
+
+        message: "HN ENTERPRISES Payment Backend is Running!"
+
+    });
 
 });
 
 // ----------------------------------
-// PHONE EMAIL LOGIN
+// PHONE.EMAIL LOGIN VERIFICATION
 // ----------------------------------
 
 app.post("/phone-email-login", async (req, res) => {
@@ -112,8 +123,11 @@ app.post("/phone-email-login", async (req, res) => {
         ) {
 
             return res.status(400).json({
+
                 success: false,
+
                 message: "Verification URL is missing or invalid."
+
             });
 
         }
@@ -132,8 +146,11 @@ app.post("/phone-email-login", async (req, res) => {
         ) {
 
             return res.status(400).json({
+
                 success: false,
+
                 message: "Invalid verification URL."
+
             });
 
         }
@@ -141,7 +158,9 @@ app.post("/phone-email-login", async (req, res) => {
         const controller = new AbortController();
 
         timeout = setTimeout(() => {
+
             controller.abort();
+
         }, 10000);
 
         const response = await fetch(parsedUrl.href, {
@@ -153,7 +172,9 @@ app.post("/phone-email-login", async (req, res) => {
             signal: controller.signal,
 
             headers: {
+
                 Accept: "application/json"
+
             }
 
         });
@@ -161,8 +182,11 @@ app.post("/phone-email-login", async (req, res) => {
         if (!response.ok) {
 
             return res.status(401).json({
+
                 success: false,
+
                 message: "Phone verification could not be confirmed."
+
             });
 
         }
@@ -173,8 +197,11 @@ app.post("/phone-email-login", async (req, res) => {
         if (!contentType.includes("application/json")) {
 
             return res.status(401).json({
+
                 success: false,
+
                 message: "Invalid verification response."
+
             });
 
         }
@@ -195,8 +222,11 @@ app.post("/phone-email-login", async (req, res) => {
         ) {
 
             return res.status(400).json({
+
                 success: false,
+
                 message: "Invalid Indian mobile number."
+
             });
 
         }
@@ -204,6 +234,8 @@ app.post("/phone-email-login", async (req, res) => {
         return res.json({
 
             success: true,
+
+            verified: true,
 
             message: "Phone verification successful.",
 
@@ -229,7 +261,9 @@ app.post("/phone-email-login", async (req, res) => {
     } finally {
 
         if (timeout) {
+
             clearTimeout(timeout);
+
         }
 
     }
@@ -247,8 +281,11 @@ app.post("/create-order", async (req, res) => {
         if (!razorpay) {
 
             return res.status(503).json({
+
                 success: false,
+
                 message: "Payment service is not configured."
+
             });
 
         }
@@ -356,9 +393,13 @@ app.post("/verify-payment", (req, res) => {
         }
 
         const {
+
             razorpay_order_id,
+
             razorpay_payment_id,
+
             razorpay_signature
+
         } = req.body;
 
         if (
