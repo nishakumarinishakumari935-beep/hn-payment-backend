@@ -4,8 +4,10 @@ const express = require("express");
 const cors = require("cors");
 const Razorpay = require("razorpay");
 const crypto = require("crypto");
+const nodemailer = require("nodemailer");
 
 const app = express();
+app.use(express.json({ limit: "20kb" }));
 
 const PORT = process.env.PORT || 3000;
 const MINIMUM_QUANTITY = 10;
@@ -109,6 +111,125 @@ app.get("/", (req, res) => {
 
 });
 
+// ----------------------------------
+// HN GROCERY AUTOMATIC ORDER EMAIL
+// ----------------------------------
+
+const mailTransporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: {
+        user: process.env.GMAIL_USER,
+        pass: process.env.GMAIL_APP_PASSWORD
+    }
+});
+
+app.post("/send-order-email", async (req, res) => {
+
+    try {
+
+        if (
+            !process.env.GMAIL_USER ||
+            !process.env.GMAIL_APP_PASSWORD ||
+            !process.env.ORDER_NOTIFY_EMAIL
+        ) {
+            return res.status(503).json({
+                success: false,
+                message: "Email service is not configured."
+            });
+        }
+
+        const order = req.body || {};
+
+        const {
+            customerName,
+            mobile,
+            productName,
+            quantity,
+            price,
+            totalAmount,
+            address,
+            paymentMethod,
+            paymentStatus,
+            orderDate,
+            deliveryDate
+        } = order;
+
+        if (
+            !customerName ||
+            !/^[6-9]\d{9}$/.test(String(mobile || "")) ||
+            !productName ||
+            !Number.isSafeInteger(Number(quantity)) ||
+            Number(quantity) < 10 ||
+            !Number.isFinite(Number(totalAmount)) ||
+            !address
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order details."
+            });
+        }
+
+        const mailOptions = {
+
+            from: process.env.GMAIL_USER,
+
+            to: process.env.ORDER_NOTIFY_EMAIL,
+
+            subject: "New Order Confirmed - HN ENTERPRISES",
+
+            text: `
+HN ENTERPRISES - NEW ORDER
+
+A new customer order has been confirmed.
+
+Customer Name: ${customerName}
+
+Mobile Number: ${mobile}
+
+Product: ${productName}
+
+Quantity: ${quantity} packets
+
+Price Per Packet: Rs. ${price}
+
+Total Amount: Rs. ${totalAmount}
+
+Delivery Address: ${address}
+
+Payment Method: ${paymentMethod || "Not available"}
+
+Payment Status: ${paymentStatus || "Pending"}
+
+Order Date: ${orderDate || "Not available"}
+
+Expected Delivery: ${deliveryDate || "Not available"}
+
+Thank you.
+HN ENTERPRISES
+`
+        };
+
+        await mailTransporter.sendMail(mailOptions);
+
+        console.log("Order notification email sent.");
+
+        return res.json({
+            success: true,
+            message: "Order email sent successfully."
+        });
+
+    } catch (error) {
+
+        console.error("Order Email Error:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to send order email."
+        });
+
+    }
+
+});
 // ----------------------------------
 // PHONE.EMAIL LOGIN VERIFICATION
 // ----------------------------------
