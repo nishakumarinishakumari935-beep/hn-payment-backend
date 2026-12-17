@@ -13,31 +13,32 @@ const MINIMUM_QUANTITY = 10;
 // ----------------------------------
 // CORS SETTINGS
 // ----------------------------------
-
-const allowedOrigins = process.env.FRONTEND_URL
-    ? process.env.FRONTEND_URL
+const allowedOrigins = new Set([
+    "https://hngrocery.com",
+    "https://www.hngrocery.com",
+    ...(process.env.FRONTEND_URL || "")
         .split(",")
-        .map(url => url.trim().replace(/\/$/, ""))
-    : [
-        "https://hngrocery.com",
-        "https://www.hngrocery.com"
-    ];
+        .filter(Boolean)
+        .map(value => {
+            try {
+                return new URL(value.trim()).origin;
+            } catch {
+                return "";
+            }
+        })
+]);
 
 app.use(cors({
 
     origin: function(origin, callback) {
 
-        if (!origin) {
-            return callback(null, true);
-        }
-
-        if (allowedOrigins.includes(origin)) {
+        if (!origin || allowedOrigins.has(origin)) {
             return callback(null, true);
         }
 
         console.log("CORS blocked origin:", origin);
 
-        return callback(new Error("Origin not allowed"));
+        return callback(null, false);
 
     },
 
@@ -49,7 +50,6 @@ app.use(cors({
 
 }));
 
-app.use(express.json({ limit: "20kb" }));
 
 // ----------------------------------
 // REQUEST LOGS
