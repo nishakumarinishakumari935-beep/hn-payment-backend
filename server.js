@@ -4,6 +4,7 @@ const express = require("express");
 const cors = require("cors");
 const Razorpay = require("razorpay");
 const crypto = require("crypto");
+const nodemailer = require("nodemailer");
 
 const app = express();
 
@@ -11,6 +12,19 @@ app.use(express.json({ limit: "20kb" }));
 
 const PORT = process.env.PORT || 3000;
 const MINIMUM_QUANTITY = 10;
+
+// ======================================
+// PRODUCT PRICE SETTINGS
+// ======================================
+
+const PRODUCTS = {
+"Garam Masala": 80,
+"Red Mirch": 50,
+"Dhaniya": 60,
+"Mustard": 40,
+"Tejpatta": 30,
+"Zeera": 60
+};
 
 // ======================================
 // CORS SETTINGS
@@ -22,7 +36,6 @@ const allowedOrigins = new Set([
 
 ...(process.env.FRONTEND_URL || "")
     .split(",")
-    .filter(Boolean)
     .map(value => {
         try {
             return new URL(value.trim()).origin;
@@ -30,18 +43,18 @@ const allowedOrigins = new Set([
             return "";
         }
     })
+    .filter(Boolean)
 
 ]);
 
 app.use(cors({
-
 origin: function(origin, callback) {
 
     if (!origin || allowedOrigins.has(origin)) {
         return callback(null, true);
     }
 
-    console.log("CORS blocked origin:", origin);
+    console.log("CORS blocked:", origin);
 
     return callback(null, false);
 },
@@ -68,6 +81,42 @@ next();
 });
 
 // ======================================
+// GMAIL SETTINGS
+// ======================================
+
+let gmailTransporter = null;
+
+if (
+process.env.GMAIL_USER &&
+process.env.GMAIL_APP_PASSWORD
+) {
+
+gmailTransporter = nodemailer.createTransport({
+
+    service: "gmail",
+
+    auth: {
+        user: process.env.GMAIL_USER.trim(),
+
+        pass: process.env.GMAIL_APP_PASSWORD
+            .replace(/\s/g, "")
+    },
+
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000
+
+});
+
+console.log("Gmail transporter configured.");
+
+} else {
+
+console.log("WARNING: Gmail credentials missing.");
+
+}
+
+// ======================================
 // RAZORPAY SETTINGS
 // ======================================
 
@@ -86,9 +135,11 @@ razorpay = new Razorpay({
 
 });
 
+console.log("Razorpay configured.");
+
 } else {
 
-console.log("WARNING: Razorpay keys not configured.");
+console.log("WARNING: Razorpay keys missing.");
 
 }
 
@@ -102,35 +153,46 @@ res.json({
 
     success: true,
 
-    message: "HN ENTERPRISES Payment Backend is Running!"
+    message: "HN ENTERPRISES Payment Backend is Running!",
+
+    emailConfigured: Boolean(gmailTransporter),
+
+    paymentConfigured: Boolean(razorpay)
 
 });
 
 });
 
 // ======================================
-// RESEND EMAIL NOTIFICATION
+// GMAIL ORDER NOTIFICATION
 // ======================================
 
 app.post("/send-order-email", async (req, res) => {
 
-let timeout;
-
 try {
 
-    const API_KEY = process.env.RESEND_API_KEY;
-    const TO_EMAIL = process.env.ORDER_NOTIFY_EMAIL;
-    const FROM_EMAIL = process.env.RESEND_FROM_EMAIL;
-
-    if (!API_KEY || !TO_EMAIL || !FROM_EMAIL) {
-
-        console.error("Resend environment variables missing.");
+    if (!gmailTransporter) {
 
         return res.status(503).json({
 
             success: false,
 
-            message: "Email service is not configured."
+            message: "Gmail is not configured."
+
+        });
+
+    }
+
+    const TO_EMAIL =
+        process.env.ORDER_NOTIFY_EMAIL;
+
+    if (!TO_EMAIL) {
+
+        return res.status(503).json({
+
+            success: false,
+
+            message: "Order notification email is missing."
 
         });
 
@@ -152,6 +214,8 @@ try {
         deliveryDate
     } = order;
 
+    // VALIDATE CUSTOMER
+
     if (
         typeof customerName !== "string" ||
         !customerName.trim() ||
@@ -159,61 +223,102 @@ try {
 
         !/^[6-9]\d{9}$/.test(String(mobile || "")) ||
 
-        typeof productName !== "string" ||
-        !productName.trim() ||
-        productName.length > 100 ||
-
-        !Number.isSafeInteger(Number(quantity)) ||
-        Number(quantity) < MINIMUM_QUANTITY ||
-
-        !Number.isFinite(Number(totalAmount)) ||
-        Number(totalAmount) <= 0 ||
-
         typeof address !== "string" ||
         !address.trim() ||
         address.length > 1000
-
     ) {
 
         return res.status(400).json({
 
             success: false,
 
-            message: "Invalid order details."
+            message: "Invalid customer details."
 
         });
 
     }
 
+    // VALIDATE PRODUCT
+
+    if (
+        typeof productName !== "string" ||
+        !Object.prototype.hasOwnProperty.call(
+            PRODUCTS,
+            productName
+        )
+    ) {
+
+        return res.status(400).json({
+
+            success: false,
+
+            message: "Invalid product name."
+
+        });
+
+    }
+
+    const expectedPrice = PRODUCTS[productName];
+
+    const orderQuantity = Number(quantity);
+    const orderPrice = Number(price);
+    const orderTotal = Number(totalAmount);
+
+    if (
+        !Number.isSafeInteger(orderQuantity) ||
+        orderQuantity < MINIMUM_QUANTITY ||
+
+        orderPrice !== expectedPrice ||
+
+        !Number.isFinite(orderTotal) ||
+        orderTotal !== orderQuantity * expectedPrice
+    ) {
+
+        return res.status(400).json({
+
+            success: false,
+
+            message: "Invalid order amount or quantity."
+
+        });
+
+    }
+
+    // EMAIL CONTENT
+
     const emailText = `
 
 HN ENTERPRISES
-NEW CUSTOMER ORDER
 
----
+   NEW CUSTOMER ORDER
+
+================================
 
 Customer Name: ${customerName}
 
 Mobile Number: ${mobile}
 
-Product: ${productName}
+Product Name: ${productName}
 
-Quantity: ${quantity} packets
+Quantity: ${orderQuantity} Packets
 
-Price Per Packet: Rs. ${price || "Not available"}
+Price Per Packet: Rs. ${expectedPrice}
 
-Total Amount: Rs. ${totalAmount}
+Total Amount: Rs. ${orderTotal}
 
 Delivery Address:
+
 ${address}
 
-Payment Method: ${paymentMethod || "Not available"}
+---
+
+Payment Method: ${paymentMethod || "Not Available"}
 
 Payment Status: ${paymentStatus || "Pending"}
 
-Order Date: ${orderDate || "Not available"}
+Order Date: ${orderDate || "Not Available"}
 
-Expected Delivery: ${deliveryDate || "Not available"}
+Expected Delivery: ${deliveryDate || "Not Available"}
 
 ---
 
@@ -221,62 +326,34 @@ Thank you for choosing HN GROCERY.
 
 HN ENTERPRISES
 Quality Products • Trusted Service
+
+Nirala Nagar, Siwan, Bihar - 841226
+
+================================
+
 `;
 
-    const controller = new AbortController();
+    // SEND EMAIL
 
-    timeout = setTimeout(() => {
-        controller.abort();
-    }, 15000);
+    const info = await gmailTransporter.sendMail({
 
-    const response = await fetch(
-        "https://api.resend.com/emails",
-        {
+        from: {
+            name: "HN GROCERY",
+            address: process.env.GMAIL_USER.trim()
+        },
 
-            method: "POST",
+        to: TO_EMAIL,
 
-            headers: {
+        subject: `New Order - ${productName} - HN ENTERPRISES`,
 
-                "Authorization": `Bearer ${API_KEY}`,
+        text: emailText
 
-                "Content-Type": "application/json"
+    });
 
-            },
-
-            body: JSON.stringify({
-
-                from: FROM_EMAIL,
-
-                to: [TO_EMAIL],
-
-                subject: "New Order Confirmed - HN ENTERPRISES",
-
-                text: emailText
-
-            }),
-
-            signal: controller.signal
-
-        }
+    console.log(
+        "GMAIL SENT SUCCESSFULLY:",
+        info.messageId
     );
-
-    const result = await response.json();
-
-    if (!response.ok) {
-
-        console.error("Resend API Error:", result);
-
-        return res.status(502).json({
-
-            success: false,
-
-            message: "Email could not be sent."
-
-        });
-
-    }
-
-    console.log("Order Email Sent:", result.id);
 
     return res.json({
 
@@ -284,27 +361,24 @@ Quality Products • Trusted Service
 
         message: "Order email sent successfully.",
 
-        emailId: result.id
+        emailId: info.messageId
 
     });
 
 } catch (error) {
 
-    console.error("Order Email Error:", error.message);
+    console.error(
+        "GMAIL ORDER EMAIL ERROR:",
+        error.message
+    );
 
     return res.status(500).json({
 
         success: false,
 
-        message: "Unable to send order email."
+        message: "Gmail notification could not be sent."
 
     });
-
-} finally {
-
-    if (timeout) {
-        clearTimeout(timeout);
-    }
 
 }
 
@@ -446,7 +520,10 @@ try {
 
 } catch (error) {
 
-    console.error("Phone.Email Login Error:", error.message);
+    console.error(
+        "Phone.Email Login Error:",
+        error.message
+    );
 
     return res.status(500).json({
 
@@ -487,7 +564,6 @@ try {
     }
 
     const quantity = Number(req.body.quantity);
-
     const amount = Number(req.body.amount);
 
     if (
@@ -599,8 +675,8 @@ try {
     } = req.body || {};
 
     if (
-        !razorpay_order_id ||
-        !razorpay_payment_id ||
+        typeof razorpay_order_id !== "string" ||
+        typeof razorpay_payment_id !== "string" ||
         !/^[a-f0-9]{64}$/i.test(razorpay_signature || "")
     ) {
 
